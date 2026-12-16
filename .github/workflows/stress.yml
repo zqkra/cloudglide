@@ -1,0 +1,26 @@
+name: Stress (probe)
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  stress:
+    name: Generic window controls x400
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: swift build -c release --product cloudglide-tests
+      - name: 200 repetitions, idle
+        continue-on-error: true
+        run: |
+          CLOUDGLIDE_TEST_FILTER="Generic window controls" CLOUDGLIDE_TEST_REPEAT=200 .build/release/cloudglide-tests | tee idle.log | grep -E "FAIL|Summary"
+      - name: 200 repetitions, every core saturated
+        continue-on-error: true
+        run: |
+          for i in $(seq "$(sysctl -n hw.ncpu)"); do yes > /dev/null & done
+          CLOUDGLIDE_TEST_FILTER="Generic window controls" CLOUDGLIDE_TEST_REPEAT=200 .build/release/cloudglide-tests | tee load.log | grep -E "FAIL|Summary"
+          pkill yes || true

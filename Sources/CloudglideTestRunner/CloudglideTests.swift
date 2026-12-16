@@ -396,7 +396,11 @@ struct CloudglideTestRunner {
         var passed = 0
         var failed = 0
 
-        for (name, fn) in suite {
+        let filter = ProcessInfo.processInfo.environment["CLOUDGLIDE_TEST_FILTER"]
+        let repeatCount = Int(ProcessInfo.processInfo.environment["CLOUDGLIDE_TEST_REPEAT"] ?? "") ?? 1
+        let selected = suite.filter { filter == nil || $0.0 == filter }
+        let runList = Array(repeating: selected, count: repeatCount).flatMap { $0 }
+        for (name, fn) in runList {
             let t0 = MonotonicClock.nowMs()
             do {
                 try await fn()
@@ -410,7 +414,7 @@ struct CloudglideTestRunner {
             }
         }
 
-        print("\nSummary: \(passed)/\(suite.count) passed, \(failed) failed")
+        print("\nSummary: \(passed)/\(runList.count) passed, \(failed) failed")
         exit(failed == 0 ? 0 : 1)
     }
 
