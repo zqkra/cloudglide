@@ -4,6 +4,10 @@ See the [release policy](docs/RELEASING.md) for the criteria for publishing a st
 
 ## Unreleased
 
+### Added
+
+- Connect TrustedRouter in Agent settings or during manual setup to use Claude Haiku 5.5 for visual tasks.
+
 ## [0.7.0](https://github.com/zqkra/cloudglide/releases/tag/v0.7.0) · 2026-12-16
 
 ### Added

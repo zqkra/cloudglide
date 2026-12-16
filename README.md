@@ -46,16 +46,17 @@ Cloudglide uses your signed-in CLI. Credentials stay with that tool.
 ### API keys
 
 - **OpenRouter**
+- **TrustedRouter**
 - **OpenCode Go** with a subscription key
 - **OpenAI API**
 - **Claude API** from Anthropic
 - **Gemini API** from Google
 
-#### OpenRouter, Anthropic and Gemini
+#### OpenRouter, TrustedRouter, Anthropic and Gemini
 
 Open **Settings → Agent**, find your provider, paste its API key and choose **Connect**. After the access check, Cloudglide saves the key in macOS Keychain. Choose a model from that row to switch agents. **Remove** deletes that provider's saved key. Each connection uses its own Keychain entry.
 
-These APIs can charge for use separately from a chat subscription. A successful key check does not guarantee access to every model. For a visual task, the selected provider receives a screenshot and context. OpenRouter may route the request to another model host.
+These APIs can charge for use separately from a chat subscription. A successful key check does not guarantee access to every model. For a visual task, the selected provider receives a screenshot and context. OpenRouter and TrustedRouter may route the request to another model host. TrustedRouter checks key access at `https://api.trustedrouter.com/v1/key` without sending a screenshot. Visual requests go to `https://api.trustedrouter.com/v1/chat/completions`.
 
 #### OpenCode Go
 

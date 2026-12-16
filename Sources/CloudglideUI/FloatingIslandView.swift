@@ -1173,6 +1173,7 @@ public struct FloatingIslandView: View {
         providerSectionTitle("API keys")
             .padding(.top, 10)
         directRow(.openRouter, onboarding: onboarding)
+        directRow(.trustedRouter, onboarding: onboarding)
         Divider().opacity(0.55)
         goRow(onboarding: onboarding)
         Divider().opacity(0.55)

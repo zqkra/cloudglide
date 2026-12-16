@@ -332,7 +332,7 @@ struct CloudglideTestRunner {
             ("Text-only requests, block replies and API errors", ProviderLifecycleTests.http),
             ("GitHub release validation", { try ReleaseUpdateTests.runAll() }),
             ("Voice model download streams off the main thread and resumes", { try await VoiceModelDownloadTests.runAll() }),
-            ("OpenRouter, Claude and Gemini API connections", { try await DirectAPITests.runAll() }),
+            ("Direct API connections", { try await DirectAPITests.runAll() }),
             ("OpenCode Go subscription and visual requests", { try await OpenCodeGoTests.runAll() }),
             ("Spanish local commands and URL encoding", testLocal),
             ("Installed app names, localization and ambiguity", { try await InstalledApplicationIndexTests.runAll() }),

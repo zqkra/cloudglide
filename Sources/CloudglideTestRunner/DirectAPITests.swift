@@ -59,6 +59,7 @@ public enum DirectAPITests {
         try testMetadataContract()
         try await testVerifyRequestsAndResponses()
         try await testOpenRouterInference()
+        try await testTrustedRouterConnection()
         try await testAnthropicInference()
         try await testGeminiInference()
         try await testErrorMappingAndSanitization()
@@ -103,10 +104,53 @@ public enum DirectAPITests {
         """
     }
 
+    private static func testTrustedRouterConnection() async throws {
+        let api = DirectAPI.trustedRouter
+        let key = "sk-tr-v1-synthetic"
+        let verify = RequestRecorder { _ in (Data(#"{"data":{"label":"synthetic"}}"#.utf8), 200) }
+        try await api.verify(key: key, transport: { try await verify.handle($0) })
+        let verification = try expectFirst(await verify.requests)
+        try expectEqual(verification.url?.absoluteString, "https://api.trustedrouter.com/v1/key")
+        try expectEqual(verification.httpMethod, "GET")
+        try expect(verification.httpBody == nil)
+        try expectEqual(verification.value(forHTTPHeaderField: "Authorization"), "Bearer " + key)
+
+        let inference = RequestRecorder { _ in
+            let response = ["choices": [["message": ["content": sampleDecisionJSON(done: true)]]]]
+            return (try JSONSerialization.data(withJSONObject: response), 200)
+        }
+        let store = [api.rawValue: key, DirectAPI.openRouter.rawValue: "sk-or-synthetic"]
+        let provider = ProviderRegistry.makeDirectAPIProvider(
+            api, loadKeychain: { store[$0] }, environment: [:],
+            transport: { try await inference.handle($0) }
+        )
+        try expect(await provider.healthCheck().available)
+        try expect(try await provider.decide(context: makeTurnContext()).done)
+        let completion = try expectFirst(await inference.requests)
+        try expectEqual(completion.url?.absoluteString, "https://api.trustedrouter.com/v1/chat/completions")
+        try expectEqual(completion.value(forHTTPHeaderField: "Authorization"), "Bearer " + key)
+        let body = try JSONSerialization.jsonObject(with: completion.httpBody ?? Data()) as? [String: Any]
+        try expectEqual(body?["model"] as? String, "anthropic/claude-haiku-5.5")
+        let messages = body?["messages"] as? [[String: Any]]
+        let content = messages?.last?["content"] as? [[String: Any]]
+        try expectEqual(content?.last?["type"] as? String, "image_url")
+
+        for (destination, wrongKey) in [(DirectAPI.openRouter, key), (api, "sk-or-synthetic")] {
+            do {
+                try await destination.verify(key: wrongKey) { _ in
+                    throw TestFailure(message: "Wrong-provider key reached transport")
+                }
+                throw TestFailure(message: "Accepted a wrong-provider key")
+            } catch let error as DirectAPIError {
+                try expectEqual(error, .invalidKey(destination))
+            }
+        }
+    }
+
     // MARK: - 1. Metadata Contract
 
     private static func testMetadataContract() throws {
-        try expectEqual(DirectAPI.allCases, [.openRouter, .anthropic, .gemini])
+        try expectEqual(DirectAPI.allCases, [.openRouter, .trustedRouter, .anthropic, .gemini])
         try expectEqual(DirectAPI.openRouter.rawValue, "openrouter-api")
         try expectEqual(DirectAPI.anthropic.rawValue, "anthropic-api")
         try expectEqual(DirectAPI.gemini.rawValue, "gemini-api")
@@ -730,6 +774,7 @@ public enum DirectAPITests {
         try expectEqual(ProviderRegistry.makeProvider(id: "claude-subscription").capabilities.providerID, "claude-subscription")
 
         let defaultIDs = ProviderRegistry.defaultProviders().map { $0.capabilities.providerID }
+        try expectEqual(defaultIDs.last, DirectAPI.trustedRouter.rawValue)
         for api in DirectAPI.allCases {
             try expect(defaultIDs.contains(api.rawValue), "defaultProviders must include \(api.rawValue)")
         }
@@ -742,14 +787,16 @@ public enum DirectAPITests {
         let availableAnt = StubModelProvider(id: DirectAPI.anthropic.rawValue, authMode: .apiKey, available: true)
         let availableGem = StubModelProvider(id: DirectAPI.gemini.rawValue, authMode: .apiKey, available: true)
 
-        for list in [[], [availableOR, availableGem]] {
+        let availableTR = StubModelProvider(id: DirectAPI.trustedRouter.rawValue, authMode: .apiKey, available: true)
+
+        for list in [[], [availableOR, availableGem, availableTR]] {
             let (fallback, _) = await ProviderRegistry.selectBestProvider(from: list)
             try expect(fallback.capabilities.authMode != .apiKey)
         }
 
         let (noPrefOnlyMetered, _) = await ProviderRegistry.selectBestProvider(
             preferredID: nil,
-            from: [unavailableSub, availableOR, availableAnt, availableGem]
+            from: [unavailableSub, availableOR, availableAnt, availableGem, availableTR]
         )
         try expectEqual(noPrefOnlyMetered.capabilities.providerID, "codex-subscription")
         try expect(noPrefOnlyMetered.capabilities.authMode != .apiKey)
@@ -778,7 +825,7 @@ public enum DirectAPITests {
         for api in DirectAPI.allCases {
             let (explicit, _) = await ProviderRegistry.selectBestProvider(
                 preferredID: api.rawValue,
-                from: [unavailableSub, availableSub, availableOR, availableAnt, availableGem]
+                from: [unavailableSub, availableSub, availableOR, availableAnt, availableGem, availableTR]
             )
             try expectEqual(explicit.capabilities.providerID, api.rawValue)
         }

@@ -277,8 +277,9 @@ public enum ProviderRegistry {
         let resolvedModel = (trimmed?.isEmpty == false) ? trimmed! : api.defaultModel
         let key = api.resolveSavedKey(loadKeychain: loadKeychain, environment: environment)
         switch api {
-        case .openRouter:
+        case .openRouter, .trustedRouter:
             return OpenRouterProvider(
+                api: api,
                 model: resolvedModel,
                 apiKey: key,
                 timeoutSeconds: timeoutSeconds,
@@ -399,6 +400,7 @@ public enum ProviderRegistry {
                 ))
             }
         }
+        list.append(makeDirectAPIProvider(.trustedRouter, environment: env))
         return list
     }
 

@@ -7,12 +7,14 @@ public typealias DirectAPITransport = @Sendable (URLRequest) async throws -> (Da
 /// Supported direct pay-as-you-go API providers with isolated credentials and vision models.
 public enum DirectAPI: String, CaseIterable, Sendable {
     case openRouter = "openrouter-api"
+    case trustedRouter = "trustedrouter-api"
     case anthropic = "anthropic-api"
     case gemini = "gemini-api"
 
     public var title: String {
         switch self {
         case .openRouter: return "OpenRouter"
+        case .trustedRouter: return "TrustedRouter"
         case .anthropic: return "Anthropic Claude"
         case .gemini: return "Google Gemini"
         }
@@ -29,6 +31,8 @@ public enum DirectAPI: String, CaseIterable, Sendable {
                 "google/gemini-3.5-flash",
                 "anthropic/claude-opus-5.5"
             ]
+        case .trustedRouter:
+            return ["anthropic/claude-haiku-5.5"]
         case .anthropic:
             return [
                 "claude-sonnet-5-5",
@@ -104,6 +108,8 @@ public enum DirectAPI: String, CaseIterable, Sendable {
         switch self {
         case .openRouter:
             url = URL(string: "https://openrouter.ai/api/v1/key")!
+        case .trustedRouter:
+            url = URL(string: "https://api.trustedrouter.com/v1/key")!
         case .anthropic:
             url = URL(string: "https://api.anthropic.com/v1/models?limit=1")!
         case .gemini:
@@ -120,6 +126,8 @@ public enum DirectAPI: String, CaseIterable, Sendable {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             request.setValue(OpenRouterProvider.refererURL, forHTTPHeaderField: "HTTP-Referer")
             request.setValue(OpenRouterProvider.appTitle, forHTTPHeaderField: "X-Title")
+        case .trustedRouter:
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         case .anthropic:
             request.setValue(key, forHTTPHeaderField: "x-api-key")
             request.setValue(AnthropicProvider.apiVersion, forHTTPHeaderField: "anthropic-version")
@@ -134,7 +142,7 @@ public enum DirectAPI: String, CaseIterable, Sendable {
             throw DirectAPIError.unavailable(self)
         }
         switch self {
-        case .openRouter:
+        case .openRouter, .trustedRouter:
             guard object["data"] as? [String: Any] != nil else {
                 throw DirectAPIError.unavailable(self)
             }
@@ -227,6 +235,7 @@ enum DirectAPIHTTP {
         }
         // Catch common paste mistakes before sending a key to the wrong host.
         if (trimmed.hasPrefix("sk-or-") && api != .openRouter) ||
+            (trimmed.hasPrefix("sk-tr-") && api != .trustedRouter) ||
             (trimmed.hasPrefix("sk-ant-") && api != .anthropic) ||
             (trimmed.hasPrefix("AIza") && api != .gemini) ||
             trimmed.hasPrefix("sk-proj-") {
@@ -370,26 +379,35 @@ enum DirectAPIHTTP {
     }
 }
 
-/// OpenRouter direct vision API adapter using OpenAI-compatible chat completions.
+/// Direct vision adapter for OpenRouter-compatible chat completions.
 public final class OpenRouterProvider: ModelProvider, Sendable {
     public static let id = DirectAPI.openRouter.rawValue
     public static let defaultModel = DirectAPI.openRouter.defaultModel
     public static let visionModels = DirectAPI.openRouter.models
     static let refererURL = "https://github.com/zqkra/cloudglide"
     static let appTitle = "Cloudglide"
-    private static let completionsURL = URL(string: "https://openrouter.ai/api/v1/chat/completions")!
+    private let api: DirectAPI
+    private let completionsURL: URL
 
     public let model: String
     private let apiKey: String?
     private let timeoutSeconds: Double
     private let transport: DirectAPITransport
 
-    public init(
+    public convenience init(
         model: String = DirectAPI.openRouter.defaultModel,
         apiKey: String? = DirectAPI.openRouter.resolveSavedKey(),
         timeoutSeconds: Double = 40,
         transport: DirectAPITransport? = nil
     ) {
+        self.init(api: .openRouter, model: model, apiKey: apiKey, timeoutSeconds: timeoutSeconds, transport: transport)
+    }
+
+    init(api: DirectAPI, model: String, apiKey: String?, timeoutSeconds: Double, transport: DirectAPITransport?) {
+        self.api = api
+        self.completionsURL = api == .trustedRouter
+            ? URL(string: "https://api.trustedrouter.com/v1/chat/completions")!
+            : URL(string: "https://openrouter.ai/api/v1/chat/completions")!
         self.model = model
         self.apiKey = apiKey
         self.timeoutSeconds = timeoutSeconds
@@ -398,8 +416,8 @@ public final class OpenRouterProvider: ModelProvider, Sendable {
 
     public var capabilities: ProviderCapabilities {
         ProviderCapabilities(
-            providerID: DirectAPI.openRouter.rawValue,
-            displayName: DirectAPI.openRouter.title,
+            providerID: api.rawValue,
+            displayName: api.title,
             authMode: .apiKey,
             streamingAudioInput: false,
             streamingAudioOutput: false,
@@ -410,39 +428,41 @@ public final class OpenRouterProvider: ModelProvider, Sendable {
             supportsCancellation: true,
             recommendedPipeline: .hybridProgressiveCascaded,
             defaultModel: model,
-            availableModels: DirectAPI.openRouter.models,
-            notes: "OpenRouter /api/v1/chat/completions endpoint with inline JPEG vision."
+            availableModels: api.models,
+            notes: "\(api.title) chat completions with inline JPEG vision."
         )
     }
 
     public func healthCheck() async -> ProviderHealth {
-        let hasKey = (try? DirectAPIHTTP.sanitizeKey(apiKey, api: .openRouter)) != nil
+        let hasKey = (try? DirectAPIHTTP.sanitizeKey(apiKey, api: api)) != nil
         let hasModel = !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let ready = hasKey && hasModel
         return ProviderHealth(
-            providerID: DirectAPI.openRouter.rawValue,
+            providerID: api.rawValue,
             available: ready,
-            reason: ready ? "OpenRouter API key configured" : "Connect OpenRouter in Agent settings.",
+            reason: ready ? "\(api.title) API key configured" : "Connect \(api.title) in Agent settings.",
             capabilities: capabilities
         )
     }
 
     public func decide(context: TurnContext) async throws -> ModelDecision {
         try Task.checkCancellation()
-        let key = try DirectAPIHTTP.sanitizeKey(apiKey, api: .openRouter)
+        let key = try DirectAPIHTTP.sanitizeKey(apiKey, api: api)
         let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedModel.isEmpty else {
-            throw DirectAPIError.invalidModel(.openRouter)
+            throw DirectAPIError.invalidModel(api)
         }
 
-        var request = URLRequest(url: Self.completionsURL, timeoutInterval: max(0.01, timeoutSeconds))
+        var request = URLRequest(url: completionsURL, timeoutInterval: max(0.01, timeoutSeconds))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(DirectAPIHTTP.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        request.setValue(Self.refererURL, forHTTPHeaderField: "HTTP-Referer")
-        request.setValue(Self.appTitle, forHTTPHeaderField: "X-Title")
+        if api == .openRouter {
+            request.setValue(Self.refererURL, forHTTPHeaderField: "HTTP-Referer")
+            request.setValue(Self.appTitle, forHTTPHeaderField: "X-Title")
+        }
 
         var userContent: [[String: Any]] = [
             ["type": "text", "text": DecisionPrompt.buildUserPrompt(context: context)]
@@ -467,19 +487,19 @@ public final class OpenRouterProvider: ModelProvider, Sendable {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data = try await DirectAPIHTTP.perform(
             request,
-            api: .openRouter,
+            api: api,
             timeoutSeconds: timeoutSeconds,
             transport: transport
         )
         try Task.checkCancellation()
-        return try Self.parseResponse(data)
+        return try Self.parseResponse(data, api: api)
     }
 
-    static func parseResponse(_ data: Data) throws -> ModelDecision {
+    static func parseResponse(_ data: Data, api: DirectAPI = .openRouter) throws -> ModelDecision {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = obj["choices"] as? [[String: Any]],
               let message = choices.first?["message"] as? [String: Any] else {
-            throw DirectAPIError.invalidResponse(.openRouter)
+            throw DirectAPIError.invalidResponse(api)
         }
 
         let text: String
@@ -493,11 +513,11 @@ public final class OpenRouterProvider: ModelProvider, Sendable {
                 return part["text"] as? String
             }.joined()
         } else {
-            throw DirectAPIError.invalidResponse(.openRouter)
+            throw DirectAPIError.invalidResponse(api)
         }
 
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw DirectAPIError.invalidResponse(.openRouter)
+            throw DirectAPIError.invalidResponse(api)
         }
 
         var usage: TokenUsage?
@@ -514,7 +534,7 @@ public final class OpenRouterProvider: ModelProvider, Sendable {
         do {
             return try DecisionPrompt.parseDecision(from: text, usage: usage)
         } catch {
-            throw DirectAPIError.invalidResponse(.openRouter)
+            throw DirectAPIError.invalidResponse(api)
         }
     }
 }
