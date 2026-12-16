@@ -73,7 +73,15 @@ cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/Cloudglide"
 chmod +x "$APP_BUNDLE/Contents/MacOS/Cloudglide"
 mkdir -p "$APP_BUNDLE/Contents/Frameworks"
 cp -RX "$(dirname "$BIN_PATH")/CTranscribe.framework" "$APP_BUNDLE/Contents/Frameworks/"
-cp -X .build/artifacts/cloudglide/CTranscribe/TranscribeCpp.xcframework/LICENSE* "$APP_BUNDLE/Contents/Resources/"
+# SwiftPM stores binary artifacts under the root package identity, which it derives from the
+# checkout directory name rather than the package name.
+PACKAGE_IDENTITY="$(swift package show-dependencies --format json | plutil -extract identity raw -o - -)"
+XCFRAMEWORK_DIR="$ROOT_DIR/.build/artifacts/$PACKAGE_IDENTITY/CTranscribe/TranscribeCpp.xcframework"
+if [[ ! -d "$XCFRAMEWORK_DIR" ]]; then
+  echo "Error: TranscribeCpp.xcframework not found at $XCFRAMEWORK_DIR." >&2
+  exit 1
+fi
+cp -X "$XCFRAMEWORK_DIR"/LICENSE* "$APP_BUNDLE/Contents/Resources/"
 
 if [[ -f "$ROOT_DIR/assets/icon.svg" ]]; then
   bash scripts/icon.sh "$APP_BUNDLE/Contents/Resources/Cloudglide.icns"
