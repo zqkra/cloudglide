@@ -381,6 +381,7 @@ struct CloudglideTestRunner {
             ("StreamingDecisionParser & TurnEngine live streaming dispatch overlap", testStreamingActionDispatchStartsBeforeTurnCompletes),
             ("SpeechVADEngine rejects background noise/clicks while preserving natural pauses", testSpeechVADNoiseRejectionAndNaturalPauses),
             ("Speculative intent prediction, preparation and ordering", { try await SpeculativeIntentTests.runAll() }),
+            ("Latency trace, report, corpus and audio replay", { try await LatencyTraceTests.runAll() }),
             ("DecisionPrompt parses Spanish & English annotation requests", testAnnotationDecisionParsing),
             ("StrokeTrajectory Catmull-Rom splines & drawPath JSON/streaming parser", testStrokeTrajectoryAndDrawPathParsing),
             ("TurnEngine multi-stroke canvas drawPath continuity & app-switch guard", testMultiStrokeCanvasDrawingContinuity),

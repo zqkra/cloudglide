@@ -205,6 +205,7 @@ public actor ACPPersistentSession {
         ]
 
         defer { if activePromptRequestID == reqID { activePromptRequestID = nil } }
+        LatencyTrace.current?.mark(.modelRequestSent)
         let resultBox = try await sendPreparedRequest(
             id: reqID, method: "session/prompt", request: req, timeoutSeconds: timeoutSeconds
         )
@@ -843,11 +844,13 @@ public final class ACPProvider: ModelProvider, Sendable {
             throw ProviderError.binaryNotFound(commandPath)
         }
         let parserLock = OSAllocatedUnfairLock(initialState: StreamingDecisionParser())
+        let trace = LatencyTrace.current
         let result = try await persistentSession.promptWithUsage(
             systemInstructions: DecisionPrompt.buildSystemInstructions(),
             userPrompt: DecisionPrompt.buildUserPrompt(context: context),
             imageBase64: context.frame.jpegData.base64EncodedString(),
             onDelta: { delta in
+                trace?.mark(.firstToken)
                 let chunks = parserLock.withLock { $0.feed(delta) }
                 guard !chunks.isEmpty else { return }
                 Task {

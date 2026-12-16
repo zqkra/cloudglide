@@ -327,6 +327,16 @@ public enum SpeculationVerdict: Equatable, Sendable {
     case hit(SpeculativeTarget)
     /// Preparation was dispatched only for targets the final transcript does not ask for.
     case miss(predicted: [SpeculativeTarget], final: SpeculativeTarget?)
+
+    /// Short form for latency traces: `idle`, `hit:<target>` or `miss:<predicted>-><final>`.
+    public var traceLabel: String {
+        switch self {
+        case .idle: return "idle"
+        case .hit(let target): return "hit:\(target.key)"
+        case .miss(let predicted, let final):
+            return "miss:\(predicted.map(\.key).joined(separator: ","))->\(final?.key ?? "none")"
+        }
+    }
 }
 
 public struct SpeculationLedger: Equatable, Sendable {

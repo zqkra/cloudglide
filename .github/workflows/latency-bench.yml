@@ -1,0 +1,60 @@
+name: Latency benchmark
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Sources/CloudglideApp/LatencyBench*.swift'
+      - 'Sources/CloudglideCore/Latency*.swift'
+      - 'Sources/CloudglideCore/SpeechVAD.swift'
+      - 'Sources/CloudglideMacOS/AudioReplaySource.swift'
+      - 'Sources/CloudglideMacOS/AudioServices.swift'
+      - 'scripts/latency/**'
+      - '.github/workflows/latency-bench.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: latency-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pipeline:
+    name: Replay the corpus through detection, transcription and routing
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      CLOUDGLIDE_MODELS_DIR: ${{ github.workspace }}/.models
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Restore the voice model
+        id: model
+        uses: actions/cache@v4
+        with:
+          path: .models
+          key: cohere-transcribe-2.0-nano-Q8_0-2afb16bc
+      - name: Download the voice model
+        if: steps.model.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .models
+          curl -fsSL --retry 3 -o .models/cohere-transcribe-2.0-nano-Q8_0.gguf \
+            https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf
+          echo "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89  .models/cohere-transcribe-2.0-nano-Q8_0.gguf" | shasum -a 256 -c -
+      - name: Build
+        run: swift build -c release --product cloudglide
+      - name: Synthesize the corpus with say
+        run: .build/release/cloudglide latency-bench prepare-audio --corpus scripts/latency/corpus.json
+      - name: Replay the corpus
+        run: .build/release/cloudglide latency-bench pipeline --corpus scripts/latency/corpus.json --runs 3 --out "$RUNNER_TEMP/latency"
+      - name: Publish the report
+        if: always()
+        run: cat "$RUNNER_TEMP"/latency/*.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: latency-pipeline
+          path: ${{ runner.temp }}/latency

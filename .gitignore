@@ -11,3 +11,5 @@ docs/evidence/
 *.sqlite3-shm
 .env
 .env.*
+scripts/latency/audio/
+scripts/latency/results/

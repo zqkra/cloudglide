@@ -76,6 +76,7 @@ public actor MacOSInputController: DesktopToolExecutor {
             if let url = URL(string: name),
                let scheme = url.scheme?.lowercased(),
                scheme == "https" || scheme == "http" || scheme == "x-apple.systempreferences" {
+                Self.markInputDispatched()
                 let opened = await MainActor.run { NSWorkspace.shared.open(url) }
                 guard opened else { throw InputControlError.appLaunchFailed(name) }
                 try await Task.sleep(nanoseconds: 350_000_000)
@@ -111,6 +112,11 @@ public actor MacOSInputController: DesktopToolExecutor {
         case .annotate, .clearAnnotations, .finish:
             return ActionOutcome(actionID: action.id, kind: action.kind, succeeded: true, detail: "Handled by coordinator", durationMs: MonotonicClock.nowMs() - t0)
         }
+    }
+
+    /// Records the first OS-visible effect of the voice command being traced, when tracing is on.
+    private static func markInputDispatched() {
+        LatencyTrace.current?.mark(.inputDispatched)
     }
 
     public func releaseAllHeldInputs() async {
@@ -293,6 +299,7 @@ public actor MacOSInputController: DesktopToolExecutor {
                         ev.flags = scrollFlags
                     }
                     ev.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
+                    Self.markInputDispatched()
                     ev.post(tap: .cghidEventTap)
                 }
                 if i + 1 < steps {
@@ -475,6 +482,7 @@ public actor MacOSInputController: DesktopToolExecutor {
         }
         ev.setIntegerValueField(.mouseEventClickState, value: 1)
         ev.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
+        Self.markInputDispatched()
         ev.post(tap: .cghidEventTap)
     }
 
@@ -805,11 +813,13 @@ public actor MacOSInputController: DesktopToolExecutor {
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         )
         if glide.animates {
-            try await PointerGlideRunner(glide: glide, source: eventSource).run()
+            try await PointerGlideRunner(glide: glide, source: eventSource, trace: LatencyTrace.current).run()
         } else {
+            LatencyTrace.current?.mark(.pointerMoveStarted)
             postMouse(type: .mouseMoved, at: target, button: .left)
         }
         try await confirmPointer(at: target, repostIfMissing: true)
+        LatencyTrace.current?.mark(.pointerArrived)
     }
 
     private func confirmPointer(at target: CGPoint, repostIfMissing: Bool) async throws {
@@ -846,6 +856,7 @@ public actor MacOSInputController: DesktopToolExecutor {
         }
         ev.setIntegerValueField(.mouseEventClickState, value: Int64(clickCount))
         ev.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
+        Self.markInputDispatched()
         ev.post(tap: .cghidEventTap)
         return true
     }
@@ -869,6 +880,7 @@ public actor MacOSInputController: DesktopToolExecutor {
                 event.flags = []
                 event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
                 event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
+                Self.markInputDispatched()
                 event.post(tap: .cghidEventTap)
             }
             try await Task.sleep(for: .milliseconds(6))
@@ -914,6 +926,7 @@ public actor MacOSInputController: DesktopToolExecutor {
         if let down = CGEvent(keyboardEventSource: eventSource, virtualKey: code, keyDown: true) {
             down.flags = flags
             down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
+            Self.markInputDispatched()
             down.post(tap: .cghidEventTap)
         }
         do {
@@ -948,6 +961,7 @@ public actor MacOSInputController: DesktopToolExecutor {
         // If already running, explicitly activate all its windows too so macOS switches Spaces reliably.
         if let existing = NSRunningApplication.runningApplications(withBundleIdentifier: application.bundleID).first,
            !existing.isTerminated {
+            Self.markInputDispatched()
             _ = await MainActor.run {
                 existing.unhide()
                 existing.activate(options: [.activateAllWindows])
@@ -955,6 +969,7 @@ public actor MacOSInputController: DesktopToolExecutor {
         }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
+        Self.markInputDispatched()
         let app = try await NSWorkspace.shared.openApplication(at: application.url, configuration: config)
         try Task.checkCancellation()
         guard app.bundleIdentifier == application.bundleID else { throw InputControlError.appLaunchFailed(name) }
@@ -982,6 +997,7 @@ public actor MacOSInputController: DesktopToolExecutor {
                 _ = try await launchVerifiedApplication(target)
                 return
             }
+            Self.markInputDispatched()
             _ = await MainActor.run {
                 runningApp.unhide()
                 runningApp.activate(options: [.activateAllWindows])
@@ -1096,12 +1112,14 @@ private final class PointerGlideRunner: @unchecked Sendable {
 
     private let glide: PointerGlide
     private let source: CGEventSource?
+    private let trace: LatencyTrace?
     private let lock = NSLock()
     private var cancelled = false
 
-    init(glide: PointerGlide, source: CGEventSource?) {
+    init(glide: PointerGlide, source: CGEventSource?, trace: LatencyTrace?) {
         self.glide = glide
         self.source = source
+        self.trace = trace
     }
 
     func run() async throws {
@@ -1144,6 +1162,10 @@ private final class PointerGlideRunner: @unchecked Sendable {
         if let previous {
             event.setIntegerValueField(.mouseEventDeltaX, value: Int64((point.x - previous.x).rounded()))
             event.setIntegerValueField(.mouseEventDeltaY, value: Int64((point.y - previous.y).rounded()))
+        }
+        if previous == nil, let trace {
+            trace.mark(.pointerMoveStarted)
+            trace.mark(.inputDispatched)
         }
         previous = point
         event.setIntegerValueField(.eventSourceUserData, value: MacOSInputController.syntheticEventMarker)

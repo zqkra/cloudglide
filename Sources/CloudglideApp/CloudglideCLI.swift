@@ -24,6 +24,10 @@ struct CloudglideCLI {
                 launchGUI(args: args)
                 return
             }
+            if first == "latency-bench", args.count > 1, args[1] == "run" {
+                launchLatencyBench(args: Array(args.dropFirst(2)))
+                return
+            }
         }
         Task {
             await runCLI()
@@ -58,6 +62,8 @@ struct CloudglideCLI {
             await runReversibleDemo(args: Array(args.dropFirst()))
         case "benchmark":
             await runBenchmark(args: Array(args.dropFirst()))
+        case "latency-bench":
+            await LatencyBenchCLI.run(Array(args.dropFirst()))
         case "-h", "--help", "help":
             printHelp()
         default:
@@ -78,6 +84,10 @@ struct CloudglideCLI {
           cloudglide run --share-screen --prompt "<text>"        Run one real desktop turn from the CLI
           cloudglide demo --share-screen [--model <slug>]        Run reproducible reversible macOS end-to-end demo
           cloudglide benchmark --share-screen [--samples N]      Measure p50/p95 latencies (STT, capture, AX, cancel, live turn)
+          cloudglide latency-bench prepare-audio --corpus <json>  Synthesize missing benchmark recordings with say
+          cloudglide latency-bench record --corpus <json>         Record the benchmark utterances with your voice
+          cloudglide latency-bench pipeline --corpus <json>       Replay recordings through detection, transcription and routing
+          cloudglide latency-bench run --share-screen --corpus <json>  Replay recordings through the full app and perform the commands
           cloudglide memory list                                 Inspect stored preferences, global notes, and tasks
           cloudglide memory add <scope> <k> <v>                  Save preference|global|task memory entry
           cloudglide memory search <query>                       Full-text search memory store
@@ -112,21 +122,47 @@ struct CloudglideCLI {
         withExtendedLifetime(delegate) { app.run() }
     }
 
+    /// Runs the app with recorded audio in place of the microphone and a throwaway memory store,
+    /// then writes the latency report and quits. See scripts/latency/README.md.
     @MainActor
-    private static func makeDelegate(args: [String]) -> CloudglideAppDelegate {
+    static func launchLatencyBench(args: [String]) {
+        guard args.contains("--share-screen") else {
+            fputs("Blocked: 'cloudglide latency-bench run' performs the corpus commands and sends the screen to the model provider.\n", stderr)
+            fputs("Pass --share-screen to authorize it.\n", stderr)
+            exit(2)
+        }
+        let session = LatencyBenchSession.make(args: args)
+        let memoryStore: MemoryStore
+        do {
+            memoryStore = try MemoryStore(databasePath: session.memoryPath)
+        } catch {
+            fputs("Failed to open the benchmark memory store: \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+        let app = NSApplication.shared
+        let delegate = CloudglideAppDelegate(memoryStore: memoryStore, provider: makeProvider(args: args), latencyBench: session)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    @MainActor
+    private static func makeProvider(args: [String]) -> any ModelProvider {
         let preferredProvider = nonEmpty(flagValue("--provider", in: args) ?? UserDefaults.standard.string(forKey: "provider"))
         let preferredModel = nonEmpty(flagValue("--model", in: args) ?? UserDefaults.standard.string(forKey: "model"))
         let savedCustomACP = UserDefaults.standard.string(forKey: "customACPCommand") ?? ""
-        let provider: any ModelProvider
         if let preferredProvider {
-            provider = ProviderRegistry.makeProvider(
+            return ProviderRegistry.makeProvider(
                 id: preferredProvider,
                 model: preferredModel,
                 customACPCommand: savedCustomACP
             )
-        } else {
-            provider = CodexSubscriptionProvider(model: preferredModel ?? "gpt-6.2-sol", reasoningEffort: "low")
         }
+        return CodexSubscriptionProvider(model: preferredModel ?? "gpt-6.2-sol", reasoningEffort: "low")
+    }
+
+    @MainActor
+    private static func makeDelegate(args: [String]) -> CloudglideAppDelegate {
+        let provider = makeProvider(args: args)
 
         let memoryStore: MemoryStore
         do {
@@ -667,9 +703,20 @@ final class CloudglideAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     private var statusItem: NSStatusItem?
     private let hotkeyManager = GlobalHotkeyManager()
     private let releaseUpdater = ReleaseUpdater()
+    private let latencyBench: LatencyBenchSession?
 
-    init(memoryStore: MemoryStore, provider: any ModelProvider) {
-        self.vm = CloudglideViewModel(memoryStore: memoryStore, initialProvider: provider)
+    init(memoryStore: MemoryStore, provider: any ModelProvider, latencyBench: LatencyBenchSession? = nil) {
+        self.latencyBench = latencyBench
+        if let latencyBench {
+            self.vm = CloudglideViewModel(
+                memoryStore: memoryStore,
+                initialProvider: provider,
+                audioCapture: latencyBench.capture,
+                latencySink: latencyBench.collector.sink
+            )
+        } else {
+            self.vm = CloudglideViewModel(memoryStore: memoryStore, initialProvider: provider)
+        }
         super.init()
     }
 
@@ -721,10 +768,12 @@ final class CloudglideAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
         island.show()
         let args = CommandLine.arguments
-        if args.contains("--welcome-manual") {
-            vm.openWelcome(step: .agent, preferManual: true)
-        } else if args.contains("--welcome") || !vm.hasCompletedOnboarding {
-            vm.openWelcome(step: .agent, preferManual: false)
+        if latencyBench == nil {
+            if args.contains("--welcome-manual") {
+                vm.openWelcome(step: .agent, preferManual: true)
+            } else if args.contains("--welcome") || !vm.hasCompletedOnboarding {
+                vm.openWelcome(step: .agent, preferManual: false)
+            }
         }
         // Exclude Cloudglide's own windows from ScreenCaptureKit frames so the model sees the user's desktop cleanly
         let ownIDs: Set<CGWindowID> = Set([island.windowID, overlay.windowID].filter { $0 != 0 })
@@ -748,7 +797,16 @@ final class CloudglideAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
             vm?.updateButtonTitle = title
             vm?.checkingForUpdates = busy
         }
-        releaseUpdater.start()
+        if let latencyBench {
+            let driver = LatencyBenchDriver(vm: vm, session: latencyBench)
+            Task { @MainActor [vm] in
+                let code = await driver.run()
+                await vm.shutdown()
+                exit(code)
+            }
+        } else {
+            releaseUpdater.start()
+        }
         returnFocusIfCollapsed()
         Task { @MainActor in
             let p = PermissionsManager.currentStatus()

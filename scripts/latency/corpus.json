@@ -1,0 +1,263 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "local-new-tab-es",
+      "language": "es",
+      "text": "Abre una nueva pestaña",
+      "expectedRoute": "local",
+      "action": "shortcut",
+      "voice": "Paulina",
+      "prepare": [
+        {
+          "kind": "openURL",
+          "value": "https://es.wikipedia.org/wiki/Latencia"
+        }
+      ]
+    },
+    {
+      "id": "local-reload-es",
+      "language": "es",
+      "text": "Recarga la página",
+      "expectedRoute": "local",
+      "action": "shortcut",
+      "voice": "Paulina",
+      "prepare": [
+        {
+          "kind": "openURL",
+          "value": "https://es.wikipedia.org/wiki/Latencia"
+        }
+      ]
+    },
+    {
+      "id": "local-zoom-in-es",
+      "language": "es",
+      "text": "Acerca un poco",
+      "expectedRoute": "local",
+      "action": "shortcut",
+      "voice": "Paulina",
+      "prepare": [
+        {
+          "kind": "openURL",
+          "value": "https://es.wikipedia.org/wiki/Latencia"
+        }
+      ]
+    },
+    {
+      "id": "local-find-es",
+      "language": "es",
+      "text": "Busca la palabra latencia en esta página",
+      "expectedRoute": "local",
+      "action": "find",
+      "voice": "Paulina",
+      "prepare": [
+        {
+          "kind": "openURL",
+          "value": "https://es.wikipedia.org/wiki/Latencia"
+        }
+      ]
+    },
+    {
+      "id": "local-new-tab-en",
+      "language": "en",
+      "text": "Open a new tab",
+      "expectedRoute": "local",
+      "action": "shortcut",
+      "voice": "Samantha",
+      "prepare": [
+        {
+          "kind": "openURL",
+          "value": "https://en.wikipedia.org/wiki/Latency_(engineering)"
+        }
+      ]
+    },
+    {
+      "id": "local-zoom-out-en",
+      "language": "en",
+      "text": "Zoom out a bit",
+      "expectedRoute": "local",
+      "action": "shortcut",
+      "voice": "Samantha",
+      "prepare": [
+        {
+          "kind": "openURL",
+          "value": "https://en.wikipedia.org/wiki/Latency_(engineering)"
+        }
+      ]
+    },
+    {
+      "id": "local-find-en",
+      "language": "en",
+      "text": "Find latency on this page",
+      "expectedRoute": "local",
+      "action": "find",
+      "voice": "Samantha",
+      "prepare": [
+        {
+          "kind": "openURL",
+          "value": "https://en.wikipedia.org/wiki/Latency_(engineering)"
+        }
+      ]
+    },
+    {
+      "id": "open-app-calculator-es",
+      "language": "es",
+      "text": "Abre la calculadora",
+      "expectedRoute": "model",
+      "action": "openApp",
+      "voice": "Paulina"
+    },
+    {
+      "id": "open-app-textedit-en",
+      "language": "en",
+      "text": "Open TextEdit",
+      "expectedRoute": "model",
+      "action": "openApp",
+      "voice": "Samantha"
+    },
+    {
+      "id": "open-app-chess-es",
+      "language": "es",
+      "text": "Abre el ajedrez",
+      "expectedRoute": "model",
+      "action": "openApp",
+      "voice": "Paulina"
+    },
+    {
+      "id": "open-site-youtube-es",
+      "language": "es",
+      "text": "Abre YouTube",
+      "expectedRoute": "model",
+      "action": "openSite",
+      "voice": "Paulina"
+    },
+    {
+      "id": "open-site-github-en",
+      "language": "en",
+      "text": "Open GitHub",
+      "expectedRoute": "model",
+      "action": "openSite",
+      "voice": "Samantha"
+    },
+    {
+      "id": "click-calculator-es",
+      "language": "es",
+      "text": "Haz clic en el siete de la calculadora",
+      "expectedRoute": "model",
+      "action": "click",
+      "voice": "Paulina",
+      "prepare": [
+        {
+          "kind": "activate",
+          "value": "Calculator"
+        }
+      ]
+    },
+    {
+      "id": "click-calculator-en",
+      "language": "en",
+      "text": "Click the plus button in Calculator",
+      "expectedRoute": "model",
+      "action": "click",
+      "voice": "Samantha",
+      "prepare": [
+        {
+          "kind": "activate",
+          "value": "Calculator"
+        }
+      ]
+    },
+    {
+      "id": "type-textedit-es",
+      "language": "es",
+      "text": "Escribe hola mundo",
+      "expectedRoute": "model",
+      "action": "type",
+      "voice": "Paulina",
+      "prepare": [
+        {
+          "kind": "openNewFile",
+          "value": "TextEdit"
+        }
+      ]
+    },
+    {
+      "id": "type-textedit-en",
+      "language": "en",
+      "text": "Type good morning team",
+      "expectedRoute": "model",
+      "action": "type",
+      "voice": "Samantha",
+      "prepare": [
+        {
+          "kind": "openNewFile",
+          "value": "TextEdit"
+        }
+      ]
+    },
+    {
+      "id": "drag-file-es",
+      "language": "es",
+      "text": "Arrastra informe.txt de Descargas a la página",
+      "expectedRoute": "model",
+      "action": "drag",
+      "voice": "Paulina",
+      "prepare": [
+        {
+          "kind": "stageFile",
+          "value": "~/Downloads/informe.txt"
+        },
+        {
+          "kind": "openURL",
+          "value": "../drag-drop/fixture.html"
+        }
+      ]
+    },
+    {
+      "id": "drag-file-en",
+      "language": "en",
+      "text": "Drag report.txt from Downloads onto the drop zone",
+      "expectedRoute": "model",
+      "action": "drag",
+      "voice": "Samantha",
+      "prepare": [
+        {
+          "kind": "stageFile",
+          "value": "~/Downloads/report.txt"
+        },
+        {
+          "kind": "openURL",
+          "value": "../drag-drop/fixture.html"
+        }
+      ]
+    },
+    {
+      "id": "scroll-es",
+      "language": "es",
+      "text": "Baja un poco en la página",
+      "expectedRoute": "model",
+      "action": "scroll",
+      "voice": "Paulina",
+      "prepare": [
+        {
+          "kind": "openURL",
+          "value": "https://es.wikipedia.org/wiki/Latencia"
+        }
+      ]
+    },
+    {
+      "id": "scroll-en",
+      "language": "en",
+      "text": "Scroll down a bit",
+      "expectedRoute": "model",
+      "action": "scroll",
+      "voice": "Samantha",
+      "prepare": [
+        {
+          "kind": "openURL",
+          "value": "https://en.wikipedia.org/wiki/Latency_(engineering)"
+        }
+      ]
+    }
+  ]
+}

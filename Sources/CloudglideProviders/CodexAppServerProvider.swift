@@ -207,6 +207,7 @@ public actor CodexAppServerSession {
             params["serviceTier"] = effectiveServiceTier
         }
 
+        LatencyTrace.current?.mark(.modelRequestSent)
         let startReplyBox = try await sendRequest(method: "turn/start", params: params, timeoutSeconds: 10.0)
         let startReply = startReplyBox.value
         if let turnObj = startReply["turn"] as? [String: Any], let id = turnObj["id"] as? String {

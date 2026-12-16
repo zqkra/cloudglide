@@ -71,6 +71,8 @@ public struct SpeechVADEngine: Sendable {
     public private(set) var inSpeech: Bool = false
     public private(set) var triggered: Bool = false
     public private(set) var noiseFloor: Float = SpeechVADEngine.initialNoiseFloor
+    /// Timestamp of the first frame of the current utterance candidate, before `speechStarted` confirmed it.
+    public private(set) var speechOnsetMs: Double = 0
 
     private var leadIn: [Float] = []
     private var speechSamples: [Float] = []
@@ -131,6 +133,7 @@ public struct SpeechVADEngine: Sendable {
         lastStrongVoiceSampleCount = 0
         lastVoiceAtMs = 0
         lastStrongVoiceAtMs = 0
+        speechOnsetMs = 0
         endpointCandidateOpen = false
         windowMinEnergy = .greatestFiniteMagnitude
         windowFrameCount = 0
@@ -189,6 +192,7 @@ public struct SpeechVADEngine: Sendable {
             lastStrongVoiceSampleCount = speechSamples.count
             lastVoiceAtMs = timestampMs
             lastStrongVoiceAtMs = timestampMs
+            speechOnsetMs = timestampMs
             windowMinEnergy = energy
             windowFrameCount = 0
         } else {

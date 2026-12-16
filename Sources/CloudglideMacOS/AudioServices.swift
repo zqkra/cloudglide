@@ -140,8 +140,22 @@ public final class AudioCaptureService {
     private var pendingSamples: [Float] = []
     private var vad = SpeechVADEngine()
     private var lastAudioLevelAtMs: Double = 0
+    private let replay: AudioReplaySource?
 
-    public init() {}
+    /// - Parameter replay: Recorded audio to deliver instead of the microphone (latency benchmark only).
+    public init(replay: AudioReplaySource? = nil) {
+        self.replay = replay
+    }
+
+    /// False when recorded audio replaces the microphone, so no microphone permission is needed.
+    public var capturesMicrophone: Bool { replay == nil }
+
+    /// Timestamp of the first frame of the utterance in progress (0 when none).
+    public var currentSpeechOnsetMs: Double { vad.speechOnsetMs }
+
+    /// Duration of the most recent buffer the input delivered. Audio waits up to this long before
+    /// detection sees it, so it bounds how late end of speech can be noticed.
+    public private(set) var lastCaptureChunkMs: Double = 0
 
     public func start(callbacks: Callbacks) throws {
         stop()
@@ -178,6 +192,16 @@ public final class AudioCaptureService {
     }
 
     private func startEngine(token: Int) throws {
+        if let replay {
+            let queue = chunkQueue
+            replay.start { [weak self] chunk in
+                guard self != nil, queue.enqueue(chunk, token: token) else { return }
+                Task { @MainActor [weak self] in
+                    self?.drainAudioQueue(expectedToken: token)
+                }
+            }
+            return
+        }
         let newEngine = AVAudioEngine()
         let inputNode = newEngine.inputNode
         let hwFormat = inputNode.outputFormat(forBus: 0)
@@ -232,6 +256,7 @@ public final class AudioCaptureService {
     }
 
     private func teardownEngine() {
+        replay?.stop()
         configObserver = nil
         if let activeEngine = engine {
             if tapInstalled {
@@ -351,7 +376,8 @@ public final class AudioCaptureService {
     private func drainAudioQueue(expectedToken: Int) {
         guard isListening, generation == expectedToken else { return }
         let chunks = chunkQueue.takeAll(token: expectedToken)
-        guard !chunks.isEmpty else { return }
+        guard let lastChunk = chunks.last else { return }
+        lastCaptureChunkMs = Double(lastChunk.count) * 1_000 / Self.sampleRate
 
         for chunk in chunks {
             pendingSamples.append(contentsOf: chunk)

@@ -190,11 +190,30 @@ public final class CloudglideViewModel: ObservableObject {
     private var eventBridge: BridgeListener?
     private var permissionPollTask: Task<Void, Never>?
 
-    public init(memoryStore: MemoryStore, initialProvider: any ModelProvider) {
+    static let latencyTraceKey = "latencyTrace"
+
+    /// Where traces go when `defaults write dev.cloudglide.desktop latencyTrace -bool true` or
+    /// `CLOUDGLIDE_LATENCY_TRACE=1` turns tracing on: one JSON object per voice command in
+    /// ~/Library/Logs/Cloudglide/latency-trace.jsonl. Records include the transcript.
+    public static func defaultLatencySink() -> (any LatencyTraceSink)? {
+        let environment = ProcessInfo.processInfo.environment["CLOUDGLIDE_LATENCY_TRACE"]
+        guard environment == "1" || UserDefaults.standard.bool(forKey: latencyTraceKey) else { return nil }
+        let logs = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/Cloudglide/latency-trace.jsonl")
+        return JSONLinesLatencyTraceSink(url: logs)
+    }
+
+    public init(
+        memoryStore: MemoryStore,
+        initialProvider: any ModelProvider,
+        audioCapture: AudioCaptureService = AudioCaptureService(),
+        latencySink: (any LatencyTraceSink)? = CloudglideViewModel.defaultLatencySink()
+    ) {
         self.memoryStore = memoryStore
         self.screenService = ScreenCaptureService()
         self.inputController = MacOSInputController()
-        self.audioCapture = AudioCaptureService()
+        self.audioCapture = audioCapture
+        self.latencySink = latencySink
         self.physicalMonitor = PhysicalInputMonitor()
         let savedVoiceOption = LocalVoiceModelOption.option(id: UserDefaults.standard.string(forKey: "selectedVoiceModelID"))
         self.sttProvider = CohereSTTProvider(option: savedVoiceOption)
@@ -866,6 +885,13 @@ public final class CloudglideViewModel: ObservableObject {
     @Published public private(set) var live = false
     private var partialJob: Task<Void, Never>?
     private var speechID = 0
+    /// Receives one record per voice command while latency tracing is on; nil otherwise.
+    private let latencySink: (any LatencyTraceSink)?
+    private var latencyTrace: LatencyTrace?
+    private var latencyTraceCount: UInt64 = 0
+    /// Lets diagnostics switch to another signed-in subscription when the selected one is unavailable.
+    /// The latency benchmark turns it off so its provider stays fixed and no preference is saved.
+    public var allowsProviderAutoSwitch = true
     private var speculationUtterance: UInt64 = 0
     private var endpointCandidate: EndpointCandidate?
 
@@ -897,13 +923,47 @@ public final class CloudglideViewModel: ObservableObject {
     private func observeSpeculative(_ text: String) {
         guard let speculation, pendingConfirmation == nil else { return }
         let id = speculationUtterance
-        Task { await speculation.observePartial(text, utterance: id) }
+        let trace = latencyTrace
+        Task {
+            let dispatched = await speculation.observePartial(text, utterance: id)
+            if !dispatched.isEmpty { trace?.mark(.prewarmStarted) }
+        }
     }
 
-    private func finalizeSpeculation(_ text: String) {
-        guard let speculation else { return }
+    private func finalizeSpeculation(_ text: String, trace: LatencyTrace?) {
+        guard let speculation else {
+            trace?.annotate("prewarm", "disabled")
+            return
+        }
         let id = speculationUtterance
-        Task { await speculation.finalize(text, utterance: id) }
+        Task {
+            let verdict = await speculation.finalize(text, utterance: id)
+            trace?.annotate("prewarm", verdict.traceLabel)
+        }
+    }
+
+    private func beginLatencyTrace() {
+        abandonCapturedLatencyTrace(outcome: "superseded")
+        latencyTrace = nil
+        guard latencySink != nil else { return }
+        latencyTraceCount &+= 1
+        let trace = LatencyTrace(id: latencyTraceCount)
+        let onset = audioCapture.currentSpeechOnsetMs
+        if onset > 0 { trace.mark(.speechOnset, at: onset) }
+        trace.mark(.speechDetected)
+        latencyTrace = trace
+    }
+
+    /// Closes the current trace if its utterance never reached the endpoint. Once it has, the decode
+    /// task or the turn owns it and closes it, including across a spoken confirmation.
+    private func abandonCapturedLatencyTrace(outcome: String) {
+        guard let trace = latencyTrace, trace.timestamp(of: .endpointDetected) == nil else { return }
+        finishLatencyTrace(trace, outcome: outcome)
+    }
+
+    private func finishLatencyTrace(_ trace: LatencyTrace?, outcome: String) {
+        guard let trace, let record = trace.finish(outcome: outcome) else { return }
+        latencySink?.record(record)
     }
 
     private func cancelSpeculation() {
@@ -917,6 +977,7 @@ public final class CloudglideViewModel: ObservableObject {
         discardEndpointCandidate()
         endpointCandidateToken &+= 1
         let token = endpointCandidateToken
+        latencyTrace?.mark(.endpointCandidate)
         let job = Task<STTResult?, Never> { [sttProvider] in
             try? await sttProvider.transcribe(samples: samples, languageHint: nil)
         }
@@ -992,12 +1053,12 @@ public final class CloudglideViewModel: ObservableObject {
                 return
             }
             refreshAccess()
-            if permissions.microphone == "notDetermined" {
+            if audioCapture.capturesMicrophone, permissions.microphone == "notDetermined" {
                 _ = await PermissionsManager.requestMicrophone()
                 refreshAccess()
             }
             guard token == generation else { return }
-            guard permissions.microphone == "authorized" else {
+            guard permissions.microphone == "authorized" || !audioCapture.capturesMicrophone else {
                 endLive()
                 fail("Allow microphone access in System Settings.")
                 PermissionsManager.openPrivacyPane("Privacy_Microphone")
@@ -1034,6 +1095,7 @@ public final class CloudglideViewModel: ObservableObject {
         holdActivityLabel(nil)
         speechID &+= 1
         discardEndpointCandidate()
+        beginLatencyTrace()
         beginSpeculation()
         if sharing { Task { [engine] in await engine.pauseLiveObservationForSpeech() } }
         partialJob?.cancel()
@@ -1067,11 +1129,13 @@ public final class CloudglideViewModel: ObservableObject {
     private func preview(_ samples: [Float]) {
         guard partialJob == nil else { return }
         let id = speechID
+        let trace = latencyTrace
         partialJob = Task {
             let partial = try? await sttProvider.transcribe(samples: samples, languageHint: nil)
             guard !Task.isCancelled, id == speechID else { return }
             partialJob = nil
             if let text = partial?.text, !text.isEmpty {
+                trace?.mark(.firstPartial)
                 observeSpeculative(text)
                 partialTranscript = text
                 if pendingConfirmation == nil {
@@ -1140,13 +1204,20 @@ public final class CloudglideViewModel: ObservableObject {
         let confirmGenSnapshot = pendingConfirmationGeneration
         let token = generation
         let candidateJob = takeEndpointCandidate(matching: samples)
+        let trace = latencyTrace
+        trace?.mark(.voiceEnd, at: end)
+        trace?.mark(.endpointDetected)
+        trace?.annotate("earlyTranscript", candidateJob == nil ? "no" : "reused")
+        trace?.annotate("captureChunkMs", String(format: "%.1f", audioCapture.lastCaptureChunkMs))
         if confirmSnapshot == nil {
             state = .thinking(label: "Transcribing")
         }
         decodeTask = Task { [weak self] in
             guard let self else { return }
+            var handedToTurn = false
             defer {
                 if currentSpeechID == self.speechID { self.decodeTask = nil }
+                if !handedToTurn { self.finishLatencyTrace(trace, outcome: "no-turn") }
             }
             do {
                 let early = await withTaskCancellationHandler {
@@ -1162,7 +1233,9 @@ public final class CloudglideViewModel: ObservableObject {
                 }
                 guard !Task.isCancelled, currentSpeechID == self.speechID, self.generation == token else { return }
                 let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                self.finalizeSpeculation(text)
+                trace?.mark(.transcriptFinal)
+                trace?.annotate("transcript", text)
+                self.finalizeSpeculation(text, trace: trace)
                 self.partialTranscript = ""
                 guard text.contains(where: { $0.isLetter || $0.isNumber }) else {
                     if self.pendingConfirmation == nil {
@@ -1213,7 +1286,8 @@ public final class CloudglideViewModel: ObservableObject {
                         self.confirmationNeedsClarification = false
                         self.pendingConfirmation = nil
                         self.pendingConfirmationGeneration = nil
-                        self.send(text, voiceMs: MonotonicClock.nowMs() - end, fromVoice: true)
+                        handedToTurn = true
+                        self.send(text, voiceMs: MonotonicClock.nowMs() - end, fromVoice: true, trace: trace)
                         return
                     }
                 }
@@ -1261,7 +1335,8 @@ public final class CloudglideViewModel: ObservableObject {
                     self.openComposer()
                     return
                 }
-                self.send(text, voiceMs: MonotonicClock.nowMs() - end, fromVoice: true)
+                handedToTurn = true
+                self.send(text, voiceMs: MonotonicClock.nowMs() - end, fromVoice: true, trace: trace)
             } catch {
                 guard !Task.isCancelled, currentSpeechID == self.speechID, self.generation == token else { return }
                 self.cancelSpeculation()
@@ -1286,6 +1361,7 @@ public final class CloudglideViewModel: ObservableObject {
         decodeTask = nil
         audioCapture.stop()
         cancelSpeculation()
+        abandonCapturedLatencyTrace(outcome: "stopped")
         isListening = false
         hasAudio = false
         audioLevel = 0
@@ -1471,7 +1547,7 @@ public final class CloudglideViewModel: ObservableObject {
         }
     }
 
-    private func send(_ text: String, voiceMs: Double? = nil, fromVoice: Bool = false, resuming: String? = nil) {
+    private func send(_ text: String, voiceMs: Double? = nil, fromVoice: Bool = false, resuming: String? = nil, trace: LatencyTrace? = nil) {
         prefersSpanishUI = ConfirmationIntentClassifier.looksSpanish(text)
         confirmationNeedsClarification = false
         cancelWork(keepMic: live)
@@ -1491,6 +1567,7 @@ public final class CloudglideViewModel: ObservableObject {
                     localExecutionActive = false
                     activeEngineTurnGeneration = nil
                 }
+                finishLatencyTrace(trace, outcome: "ended")
             }
             if await engine.currentState() != .idle { await engine.interrupt(reason: "New instruction") }
             if restoringFocus { try? await Task.sleep(for: .milliseconds(95)) }
@@ -1504,22 +1581,30 @@ public final class CloudglideViewModel: ObservableObject {
                 switch parsedDirect {
                 case .findInPage, .shortcut:
                     localExecutionActive = true
+                    trace?.mark(.routed)
+                    trace?.annotate("route", "local")
+                    trace?.mark(.actionStarted)
                     state = .acting(label: Self.desktopStatus(parsedDirect))
-                    let directReply: String? = (try? await AccessibleDesktop.performIfRecognized(
-                        text,
-                        input: inputController,
-                        onMove: { _, _ in },
-                        onClick: {}
-                    )) ?? nil
+                    let directReply: String? = await LatencyTrace.$current.withValue(trace) {
+                        (try? await AccessibleDesktop.performIfRecognized(
+                            text,
+                            input: inputController,
+                            onMove: { _, _ in },
+                            onClick: {}
+                        )) ?? nil
+                    }
                     localExecutionActive = false
                     guard token == generation, !Task.isCancelled else { return }
                     if let directReply {
+                        trace?.mark(.actionConfirmed)
+                        finishLatencyTrace(trace, outcome: "succeeded")
                         appendActivity(role: "user", text: text)
                         appendActivity(role: "action", text: directReply)
                         SoundFeedback.shared.playComplete()
                         state = isListening ? .listening(partialTranscript: "") : .idle
                         return
                     }
+                    trace?.annotate("route", "local-then-model")
                     state = .thinking(label: "Understanding")
                 default:
                     break
@@ -1544,13 +1629,21 @@ public final class CloudglideViewModel: ObservableObject {
                 if !fromVoice { composerText = text }
                 let ready = permissions.screenRecording && permissions.accessibility
                 showConsentNotice(ready ? "Screen off" : "Check permissions")
+                finishLatencyTrace(trace, outcome: "needs-screen-consent")
                 return
             }
             appendActivity(role: "user", text: text)
             await screenService.selectDisplay(Self.pointerDisplayID)
             guard token == generation, !Task.isCancelled else { return }
             activeEngineTurnGeneration = token
-            let result = await engine.submitInstruction(text, voiceToIntentMs: voiceMs)
+            trace?.mark(.routed)
+            if let trace, trace.attribute("route") == nil {
+                trace.annotate("route", "model")
+            }
+            let result = await LatencyTrace.$current.withValue(trace) {
+                await engine.submitInstruction(text, voiceToIntentMs: voiceMs)
+            }
+            finishLatencyTrace(trace, outcome: result.cancelled ? "cancelled" : (result.succeeded ? "succeeded" : "failed"))
             guard token == generation else { return }
             activeEngineTurnGeneration = nil
             if !result.cancelled && !result.succeeded {
@@ -1980,7 +2073,8 @@ public final class CloudglideViewModel: ObservableObject {
         // detected subscriptions), switch automatically to the first signed-in subscription.
         let currentAvailable = healths.first(where: { $0.providerID == selectedProviderID })?.available ?? false
         let bestHealth = healths.first(where: { $0.providerID == best.capabilities.providerID })
-        if !showingWelcome,
+        if allowsProviderAutoSwitch,
+           !showingWelcome,
            epoch == providerEpoch,
            selectedProviderID != OpenCodeGoProvider.id,
            DirectAPI(rawValue: selectedProviderID) == nil,

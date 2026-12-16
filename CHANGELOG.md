@@ -4,6 +4,10 @@ See the [release policy](docs/RELEASING.md) for the criteria for publishing a st
 
 ## Unreleased
 
+### Added
+
+- Measure voice-to-action latency stage by stage. Tracing is off by default; `defaults write dev.cloudglide.desktop latencyTrace -bool true` writes one record per voice command to `~/Library/Logs/Cloudglide/latency-trace.jsonl`. `cloudglide latency-bench` replays recorded commands through the app and reports p50/p95 per stage. [#14](https://github.com/zqkra/cloudglide/pull/14)
+
 ## [0.7.0](https://github.com/zqkra/cloudglide/releases/tag/v0.7.0) · 2026-12-16
 
 ### Added
