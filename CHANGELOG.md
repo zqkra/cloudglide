@@ -4,6 +4,10 @@ See the [release policy](docs/RELEASING.md) for the criteria for publishing a st
 
 ## Unreleased
 
+### Fixed
+
+- Keep leading, repeated and trailing spaces when typing quoted text into a focused editable field. If macOS cannot confirm the typing, Cloudglide stops before trying again.
+
 ## [0.7.0](https://github.com/zqkra/cloudglide/releases/tag/v0.7.0) · 2026-12-16
 
 ### Added

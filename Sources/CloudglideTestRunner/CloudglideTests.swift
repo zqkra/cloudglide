@@ -367,6 +367,7 @@ struct CloudglideTestRunner {
             ("Frame revalidation after confirmation approval blocks mutated screen", testFrameRevalidationAfterConfirmationApproval),
             ("MusicRequest parsing and track matching", testMusicRequestParsingAndMatching),
             ("DesktopRequest parsing and risky action guards", testDesktopRequestParsingAndSafety),
+            ("Quoted dictation preserves literal spacing and rejects compound commands", testQuotedDictation),
             ("DecisionPrompt JSON parser & LatencySummary p50/p95", testDecisionParsingAndLatencyMetrics),
             ("ACP JSON-RPC 2.0 stdio protocol round-trip with test double", testACPRoundTrip),
             ("Live observation sends automatic request before user action", { try await LiveObservationTests.testAutomaticRequestBeforeUserAction() }),
@@ -1638,6 +1639,25 @@ struct CloudglideTestRunner {
         try expect(MusicRequest.matches(query: "provenza karol g", title: "PROVENZA", artists: ["Karol G"]))
         try expect(!MusicRequest.matches(query: "PROVENZA de Karol G", title: "TQG", artists: ["KAROL G", "Shakira"]))
         try expect(!MusicRequest.matches(query: "de por", title: "PROVENZA", artists: ["KAROL G"]))
+    }
+
+    static func testQuotedDictation() async throws {
+        try expectEqual(DesktopRequest.parse(#"type " A  B! ""#), .typeText(" A  B! "))
+        try expectEqual(DesktopRequest.parse("Por favor, escribe: « ¡Hola  señor! »."), .typeText(" ¡Hola  señor! "))
+        try expectEqual(DesktopRequest.parse("Could  you type “x  😀  y”, please?"), .typeText("x  😀  y"))
+        try expectEqual(DesktopRequest.parse("type 'a  b'"), .typeText("a  b"))
+        try expectEqual(DesktopRequest.parse("type two   words"), .typeText("two words"))
+        try expectEqual(DesktopRequest.parse(#"type "   ""#), nil)
+        try expectEqual(DesktopRequest.parse("type \"a\nb\""), nil)
+        try expectEqual(DesktopRequest.parse(#"type "a" and press enter"#), nil)
+        try expectEqual(DesktopRequest.parse("escribe «hola» y envíalo"), nil)
+        try expectEqual(DesktopRequest.parse("type \"a" + String(repeating: " ", count: 220) + "b\""), nil)
+
+        try expectEqual(DesktopRequest.parse(#"type " A  B! ""#, requireQuotedDictation: true), .typeText(" A  B! "))
+        try expectEqual(DesktopRequest.parse("write a greeting", requireQuotedDictation: true), nil)
+        try expectEqual(DesktopRequest.parse(#"type "a" into "b""#, requireQuotedDictation: true), nil)
+        try expectEqual(DesktopRequest.parse("type “hello” and send", requireQuotedDictation: true), nil)
+        try expectEqual(DesktopRequest.parse("new tab", requireQuotedDictation: true), .shortcut(.newTab))
     }
 
     static func testDesktopRequestParsingAndSafety() async throws {

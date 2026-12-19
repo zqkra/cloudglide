@@ -97,13 +97,13 @@ public enum DesktopRequest: Equatable, Sendable {
 
     // MARK: - Parsing
 
-    public static func parse(_ input: String) -> Self? {
+    public static func parse(_ input: String, requireQuotedDictation: Bool = false) -> Self? {
         guard !input.isEmpty, input.count <= 280 else { return nil }
         guard !input.contains(where: { $0.isNewline || ($0.isASCII && ($0.asciiValue ?? 32) < 32) }) else {
             return nil
         }
 
-        let cleaned = normalizeUtterance(input)
+        let cleaned = trimUtterance(input)
         guard !cleaned.isEmpty, cleaned.count <= 260 else { return nil }
 
         // Reject negated, conditional, or deferred commands immediately.
@@ -122,7 +122,8 @@ public enum DesktopRequest: Equatable, Sendable {
             return nil
         }
 
-        let unwrapped = stripPoliteModal(cleaned)
+        let command = stripPoliteModal(cleaned)
+        let unwrapped = command.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
         guard !unwrapped.isEmpty else { return nil }
         let folded = fold(unwrapped)
 
@@ -142,7 +143,7 @@ public enum DesktopRequest: Equatable, Sendable {
         }
 
         // 3. Dictation into focused editable field without submitting.
-        if let text = parseTypeText(unwrapped) {
+        if let text = parseTypeText(command, requireQuotes: requireQuotedDictation) {
             return .typeText(text)
         }
 
@@ -389,14 +390,11 @@ public enum DesktopRequest: Equatable, Sendable {
 
     // MARK: - Private Parsing Helpers
 
-    private static func normalizeUtterance(_ input: String) -> String {
+    private static func trimUtterance(_ input: String) -> String {
         var text = input.trimmingCharacters(in: outerTrimSet)
-        text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: politePrefixPattern, with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: trailingPolitePattern, with: "", options: .regularExpression)
-        text = text.trimmingCharacters(in: outerTrimSet)
-        text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-        return text
+        return text.trimmingCharacters(in: outerTrimSet)
     }
 
     private static func stripPoliteModal(_ text: String) -> String {
@@ -604,7 +602,7 @@ public enum DesktopRequest: Equatable, Sendable {
         return nil
     }
 
-    private static func parseTypeText(_ text: String) -> String? {
+    private static func parseTypeText(_ text: String, requireQuotes: Bool) -> String? {
         let pattern = #"(?i)^(?:escribe|escr[ií]beme|escribeme|escriba|escribir|dicta|dictar|teclea|teclear|pon\s+el\s+texto|type|write|dictate|enter\s+text)(?:\s*:\s*|\s+)"#
         guard let match = text.range(of: pattern, options: .regularExpression) else { return nil }
         var payload = String(text[match.upperBound...]).trimmingCharacters(in: .whitespaces)
@@ -615,12 +613,21 @@ public enum DesktopRequest: Equatable, Sendable {
             return nil
         }
 
-        payload = stripMatchingOuterQuotes(payload)
-        guard !payload.isEmpty, payload.count <= 220 else { return nil }
+        let literal = stripMatchingOuterQuotes(payload)
+        if literal == payload {
+            guard !requireQuotes else { return nil }
+            payload = payload.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        } else {
+            // Multiple quoted phrases can include instructions outside the literal.
+            if requireQuotes, let close = payload.last, literal.contains(close) { return nil }
+            payload = literal
+        }
+        let trimmed = payload.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, payload.count <= 220 else { return nil }
         guard !payload.contains(where: { $0.isNewline }) else { return nil }
 
         // Reject if dictation ends with an explicit submit instruction.
-        if payload.range(of: #"(?i)(?:\s+y\s+(?:env[ií]a(?:lo|la)?|manda(?:lo|la)?|pulsa\s+enter|dale\s+a\s+enter|presiona\s+enter|busca(?:lo)?)|\s+and\s+(?:send(?:\s+it)?|submit(?:\s+it)?|press\s+enter|hit\s+enter|press\s+return|hit\s+return|search(?:\s+it)?))$"#, options: .regularExpression) != nil {
+        if trimmed.range(of: #"(?i)(?:\s+y\s+(?:env[ií]a(?:lo|la)?|manda(?:lo|la)?|pulsa\s+enter|dale\s+a\s+enter|presiona\s+enter|busca(?:lo)?)|\s+and\s+(?:send(?:\s+it)?|submit(?:\s+it)?|press\s+enter|hit\s+enter|press\s+return|hit\s+return|search(?:\s+it)?))$"#, options: .regularExpression) != nil {
             return nil
         }
 
@@ -797,7 +804,7 @@ public enum DesktopRequest: Equatable, Sendable {
     private static func stripMatchingOuterQuotes(_ text: String) -> String {
         guard text.count >= 2, let first = text.first, let last = text.last else { return text }
         for (open, close) in quotePairs where first == open && last == close {
-            return String(text.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+            return String(text.dropFirst().dropLast())
         }
         return text
     }
