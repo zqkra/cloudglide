@@ -84,6 +84,8 @@ public final class OpenAICompatibleProvider: ModelProvider, Sendable {
     }
     public let model: String
     public let isLocal: Bool
+    private var isCustom: Bool { isLocal || CustomOpenAIEndpoint.handles(providerID) }
+    private var missingKey: Bool { !isCustom && (apiKey ?? "").isEmpty }
 
     public var capabilities: ProviderCapabilities {
         ProviderCapabilities(
@@ -99,7 +101,7 @@ public final class OpenAICompatibleProvider: ModelProvider, Sendable {
             supportsCancellation: true,
             recommendedPipeline: .hybridProgressiveCascaded,
             defaultModel: model,
-            availableModels: isLocal ? [model] : Array(Set(["gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", model])).sorted(),
+            availableModels: isCustom ? [model] : Array(Set(["gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", model])).sorted(),
             notes: "OpenAI-compatible /chat/completions endpoint with inline JPEG vision."
         )
     }
@@ -123,7 +125,7 @@ public final class OpenAICompatibleProvider: ModelProvider, Sendable {
     }
 
     public func healthCheck() async -> ProviderHealth {
-        if !isLocal && (apiKey ?? "").isEmpty {
+        if missingKey {
             return ProviderHealth(
                 providerID: providerID,
                 available: false,
@@ -134,13 +136,13 @@ public final class OpenAICompatibleProvider: ModelProvider, Sendable {
         return ProviderHealth(
             providerID: providerID,
             available: true,
-            reason: isLocal ? "Local OpenAI-compatible endpoint \(baseURL.absoluteString)" : "OpenAI API key configured",
+            reason: isCustom ? "OpenAI-compatible endpoint configured" : "OpenAI API key configured",
             capabilities: capabilities
         )
     }
 
     public func decide(context: TurnContext) async throws -> ModelDecision {
-        if !isLocal && (apiKey ?? "").isEmpty {
+        if missingKey {
             throw Failure.credentials
         }
 

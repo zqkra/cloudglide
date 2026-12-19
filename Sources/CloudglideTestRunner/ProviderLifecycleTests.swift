@@ -67,6 +67,97 @@ enum ProviderLifecycleTests {
         try expect(!OpenCodeGoProvider(model: "unknown", key: nil).capabilities.supportsImages)
     }
 
+    static func localEndpoint() async throws {
+        let id = "local-openai-compatible"
+        try expectEqual(ProviderRegistry.makeProvider(id: id, model: "vision:latest").capabilities.providerID, id)
+        let environment = ["CLOUDGLIDE_OPENAI_BASE_URL": "http://localhost:11434/v1", "CLOUDGLIDE_MODEL": "llava"]
+        let provider = CustomOpenAIEndpoint.provider(id: id, model: "vision:latest", environment: environment)
+        try expectEqual(provider.capabilities.providerID, id)
+        try expectEqual(provider.capabilities.defaultModel, "vision:latest")
+        try expectEqual((provider as? OpenAICompatibleProvider)?.baseURL.absoluteString, environment["CLOUDGLIDE_OPENAI_BASE_URL"])
+        let original = CustomOpenAIEndpoint.provider(id: id, environment: environment)
+        try expectEqual(original.capabilities.defaultModel, "llava")
+        let missing = CustomOpenAIEndpoint.provider(id: id, environment: [:])
+        try expect(!(await missing.healthCheck()).available)
+        let alternate = OpenAICompatibleProvider(providerID: "other", apiKey: nil, isLocal: true)
+        let (selected, _) = await ProviderRegistry.selectBestProvider(preferredID: id, from: [alternate, missing])
+        try expectEqual(selected.capabilities.providerID, id, "Never fall back from an explicit custom destination")
+    }
+
+    static func customEndpoint() async throws {
+        let suite = "cloudglide-tests-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let id = CustomOpenAIEndpoint.id
+        for url in ["", "relative", "file:///tmp/v1", "http://localhost.example/v1", "http://192.0.2.1/v1",
+                    "https://user:secret@example.com", "https://example.com/v1?key=secret", "https://example.com/#key",
+                    "http://localhost:70000/v1"] {
+            try expect(CustomOpenAIEndpoint(baseURL: url, model: "test") == nil, "Accepted invalid URL: \(url)")
+        }
+        try expect(CustomOpenAIEndpoint(baseURL: "http://localhost:11434/v1", model: "  ") == nil)
+        try expect(CustomOpenAIEndpoint(baseURL: "http://[::1]:11434/v1", model: "vision") != nil)
+        let context = TurnContext(turnID: "test", taskID: 1, taskTitle: "", userInstruction: "Help",
+            frame: makeFrame(), recentHistory: [], memoryContext: "", previousOutcomes: [],
+            stepIndex: 0, maxSteps: 3, displayChangedSinceLastStep: false)
+        let reply = #"{"actions":[],"spokenReply":"OK","done":true,"needsVerification":false}"#
+        let response = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": reply]]]])
+        let env = ["OPENAI_API_KEY": "unrelated", "CLOUDGLIDE_OPENAI_BASE_URL": "https://different.example/v1"]
+        let local = CustomOpenAIEndpoint(baseURL: " http://127.0.0.1:11434/v1/ ", model: " vision:latest ")!
+        try expect(local.save(key: "", in: defaults, saveKey: { _, _ in false }))
+        try expectEqual(CustomOpenAIEndpoint.saved(in: defaults), local)
+        let ollama = CustomOpenAIEndpoint.provider(id: id, defaults: defaults, environment: env,
+                                                   loadKey: { _ in "wrong-key" }) { request in
+            try expectEqual(request.url?.absoluteString, "http://127.0.0.1:11434/v1/chat/completions")
+            try expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+            try expectEqual(body?["model"] as? String, "vision:latest")
+            let messages = body?["messages"] as? [[String: Any]]
+            let parts = messages?.last?["content"] as? [[String: Any]]
+            let image = parts?.last?["image_url"] as? [String: Any]
+            try expectEqual(image?["url"] as? String, "data:image/jpeg;base64,\(context.frame.jpegData.base64EncodedString())")
+            return (response, 200)
+        }
+        try expectEqual(ollama.capabilities.authMode, .localModel)
+        try expectEqual(try await ollama.decide(context: context).spokenReply, "OK")
+        try expect(local.remove(from: defaults, deleteKey: { _ in false }))
+
+        let remote = CustomOpenAIEndpoint(baseURL: "https://gateway.example/api/v1", model: "org/model")!
+        try expect(!remote.save(key: "invalid\nkey", in: defaults, saveKey: { _, _ in true }))
+        try expect(!remote.save(key: "test-key", in: defaults, saveKey: { _, _ in false }))
+        try expect(CustomOpenAIEndpoint.saved(in: defaults) == nil)
+        var account = ""
+        try expect(remote.save(key: "test-key", in: defaults) { key, name in
+            account = name
+            return key == "test-key"
+        })
+        try expect(account != "openai-api" && account.contains("gateway.example"))
+        try expect(!String(describing: defaults.persistentDomain(forName: suite)).contains("test-key"))
+        let gateway = CustomOpenAIEndpoint.provider(id: id, model: "override", defaults: defaults, environment: env,
+                                                     loadKey: { $0 == account ? "test-key" : nil }) { request in
+            try expectEqual(request.url?.absoluteString, "https://gateway.example/api/v1/chat/completions")
+            try expectEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-key")
+            return (response, 200)
+        }
+        try expectEqual(gateway.capabilities.availableModels, ["override"])
+        try expectEqual(try await gateway.decide(context: context).spokenReply, "OK")
+        let (automatic, _) = await ProviderRegistry.selectBestProvider(from: [gateway])
+        try expect(automatic.capabilities.providerID != id)
+        let unavailable = CustomOpenAIEndpoint.provider(id: id, defaults: defaults, environment: env, loadKey: { _ in nil })
+        try expect(!(await unavailable.healthCheck()).available)
+        try expect(!remote.remove(from: defaults, deleteKey: { _ in false }))
+        try expectEqual(CustomOpenAIEndpoint.saved(in: defaults), remote)
+        try expect(remote.remove(from: defaults, deleteKey: { $0 == account }))
+        try expect(CustomOpenAIEndpoint.saved(in: defaults) == nil)
+        let removed = CustomOpenAIEndpoint.provider(id: id, defaults: defaults, environment: env)
+        try expect(!(await removed.healthCheck()).available)
+        do {
+            _ = try await removed.decide(context: context)
+            throw TestFailure(message: "Used a removed endpoint")
+        } catch let error as UserFacingProviderError {
+            try expect(error.localizedDescription.contains("Settings"))
+        }
+    }
+
     static func http() async throws {
         let context = TurnContext(turnID: "test", taskID: 1, taskTitle: "", userInstruction: "Help",
             frame: makeFrame(jpegData: Data()), recentHistory: [], memoryContext: "", previousOutcomes: [],

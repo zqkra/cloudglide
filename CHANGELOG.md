@@ -4,6 +4,14 @@ See the [release policy](docs/RELEASING.md) for the criteria for publishing a st
 
 ## Unreleased
 
+### Added
+
+- Choose a custom OpenAI-compatible vision model in Settings → Agent or during setup. Enter a base URL and model ID, with an optional separate Keychain key. HTTP is limited to loopback addresses; use HTTPS for other servers.
+
+### Fixed
+
+- Keep the configured endpoint when using `--provider local-openai-compatible` with `--model`. An unavailable custom connection no longer falls back to a different provider.
+
 ## [0.7.0](https://github.com/zqkra/cloudglide/releases/tag/v0.7.0) · 2026-12-16
 
 ### Added

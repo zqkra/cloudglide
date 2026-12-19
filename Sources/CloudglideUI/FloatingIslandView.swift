@@ -799,7 +799,7 @@ public struct FloatingIslandView: View {
             Button("Configure manually", action: vm.switchOnboardingToManual)
                 .foregroundStyle(.secondary)
         case .manual:
-            welcomeHeading("Set up your agent", "Connect a subscription, API key or custom ACP agent.")
+            welcomeHeading("Set up your agent", "Connect a subscription, API key, custom endpoint or ACP agent.")
             ScrollView {
                 VStack(spacing: 0) {
                     providerRows(onboarding: true)
@@ -1181,6 +1181,52 @@ public struct FloatingIslandView: View {
         directRow(.anthropic, onboarding: onboarding)
         Divider().opacity(0.55)
         directRow(.gemini, onboarding: onboarding)
+        providerSectionTitle("Custom OpenAI-compatible endpoint")
+            .padding(.top, 10)
+        customEndpointRow(onboarding: onboarding)
+    }
+
+    private func customEndpointRow(onboarding: Bool) -> some View {
+        let selected = !onboarding && vm.customEndpointActive
+        let use = { vm.useCustomEndpoint(onboarding: onboarding) }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    if let endpoint = vm.customEndpoint {
+                        Text(verbatim: endpoint.baseURL.absoluteString)
+                            .lineLimit(1).truncationMode(.middle).help(endpoint.baseURL.absoluteString)
+                        Text(verbatim: selected ? vm.selectedModel : endpoint.model)
+                            .foregroundStyle(.secondary).lineLimit(1)
+                    } else {
+                        TextField("Base URL including /v1", text: $vm.customBaseURL)
+                            .modifier(AgentFieldStyle()).accessibilityLabel("Custom API base URL")
+                        TextField("Vision model ID", text: $vm.customModelInput)
+                            .modifier(AgentFieldStyle()).accessibilityLabel("Custom vision model ID")
+                        SecureField("API key (optional)", text: $vm.customKeyInput)
+                            .modifier(AgentFieldStyle()).accessibilityLabel("Optional custom API key")
+                            .onSubmit(use)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(spacing: 5) {
+                    if selected {
+                        Label("Active", systemImage: "checkmark.circle.fill")
+                    } else {
+                        subscriptionButton("Use", action: use)
+                            .accessibilityLabel("Use custom endpoint")
+                            .disabled(vm.signingIn != nil)
+                    }
+                    if vm.customEndpoint != nil {
+                        subscriptionButton("Remove", action: vm.removeCustomEndpoint)
+                            .accessibilityLabel("Remove custom endpoint and key")
+                    }
+                }
+            }
+            Text("Visual tasks send screenshots and context to this server. Usage charges may apply.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.caption)
+        .padding(.vertical, 6)
     }
 
     private func subscriptionRow(_ item: CloudglideViewModel.SubscriptionProviderItem) -> some View {

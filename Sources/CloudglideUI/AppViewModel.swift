@@ -133,6 +133,10 @@ public final class CloudglideViewModel: ObservableObject {
     @Published public var downloadingVoiceModelID: String? = nil
     @Published public var customACPCommand: String = UserDefaults.standard.string(forKey: "customACPCommand") ?? ""
     @Published public var customACPName: String = "ACP Agent"
+    @Published private(set) var customEndpoint = CustomOpenAIEndpoint.saved()
+    @Published var customBaseURL = CustomOpenAIEndpoint.defaultBaseURL
+    @Published var customModelInput = ""
+    @Published var customKeyInput = ""
     @Published public var openAIAPIKeyInput: String = ""
     @Published public var directKeyDrafts: [String: String] = [:]
     @Published public private(set) var storedDirectKeys = Set(DirectAPI.allCases.compactMap { provider in
@@ -352,6 +356,45 @@ public final class CloudglideViewModel: ObservableObject {
         customACPCommand = trimmed
         selectProvider(id: "acp-custom", model: "default")
         advanceAfterAgentSelection()
+    }
+
+    var customEndpointActive: Bool {
+        selectedProviderID == CustomOpenAIEndpoint.id && activeProvider is OpenAICompatibleProvider
+    }
+
+    func useCustomEndpoint(onboarding: Bool) {
+        guard signingIn == nil else { return }
+        guard let endpoint = customEndpoint ?? CustomOpenAIEndpoint(baseURL: customBaseURL, model: customModelInput) else {
+            loginMessage = "Enter a model and an HTTPS base URL, or use HTTP on localhost. Omit credentials, query and fragment."
+            return
+        }
+        if customEndpoint == nil {
+            guard endpoint.save(key: customKeyInput) else {
+                loginMessage = "Check the custom API key. Could not save it in Keychain."
+                return
+            }
+            customKeyInput = ""
+            customEndpoint = endpoint
+        }
+        selectProvider(id: CustomOpenAIEndpoint.id, model: endpoint.model)
+        if customEndpointActive && onboarding && showingWelcome { advanceAfterAgentSelection() }
+    }
+
+    func removeCustomEndpoint() {
+        guard let customEndpoint else { return }
+        guard customEndpoint.remove() else {
+            loginMessage = "Could not remove the custom API key from Keychain."
+            return
+        }
+        self.customEndpoint = nil
+        customBaseURL = CustomOpenAIEndpoint.defaultBaseURL
+        customModelInput = ""
+        customKeyInput = ""
+        if selectedProviderID == CustomOpenAIEndpoint.id {
+            stopOrPause()
+            selectProvider(id: CustomOpenAIEndpoint.id, model: "")
+        }
+        loginMessage = "Removed the custom endpoint and its saved key."
     }
 
     public static let openAIAPIModels: [String] = ["gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini"]
@@ -657,6 +700,7 @@ public final class CloudglideViewModel: ObservableObject {
         }
         if let api = DirectAPI(rawValue: selectedProviderID) { return api.title }
         if selectedProviderID == "openai-api" { return "OpenAI API" }
+        if CustomOpenAIEndpoint.handles(selectedProviderID) { return activeProvider.capabilities.displayName }
         if selectedProviderID == OpenCodeGoProvider.id { return "OpenCode Go" }
         return selectedProviderID == "acp-custom" ? (customACPName.isEmpty ? "Custom ACP" : customACPName) : "Agent"
     }
@@ -2032,6 +2076,8 @@ public final class CloudglideViewModel: ObservableObject {
             }
             if let api = DirectAPI(rawValue: id), !storedDirectKeys.contains(id), !usesEnvironmentKey(api) {
                 loginMessage = api.title + " disconnected. Choose another agent or reconnect."
+            } else if id == CustomOpenAIEndpoint.id && !customEndpointActive {
+                loginMessage = "Custom endpoint disconnected. Choose another agent or reconnect."
             } else if id == "openai-api" && !hasOpenAIAPIKey {
                 loginMessage = "OpenAI disconnected. Choose another agent or reconnect."
             } else if id == "openai-api" && ProcessInfo.processInfo.environment["OPENAI_API_KEY"]?.isEmpty == false {

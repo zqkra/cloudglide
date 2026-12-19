@@ -330,6 +330,8 @@ struct CloudglideTestRunner {
             ("Cancel pending Codex and ACP initialization", ProviderLifecycleTests.cancel),
             ("OpenCode health and retired Go models", ProviderLifecycleTests.catalog),
             ("Text-only requests, block replies and API errors", ProviderLifecycleTests.http),
+            ("Explicit local provider keeps its endpoint with a model override", ProviderLifecycleTests.localEndpoint),
+            ("Custom endpoints isolate credentials and require explicit selection", ProviderLifecycleTests.customEndpoint),
             ("GitHub release validation", { try ReleaseUpdateTests.runAll() }),
             ("Voice model download streams off the main thread and resumes", { try await VoiceModelDownloadTests.runAll() }),
             ("OpenRouter, Claude and Gemini API connections", { try await DirectAPITests.runAll() }),

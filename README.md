@@ -63,6 +63,14 @@ Open **Settings → Agent → OpenCode Go** or **Configure manually** in setup. 
 
 The integration uses the Go chat endpoint, identifies Cloudglide and keeps a session identifier for each task. Screen-based requests send the selected display and context to the provider. Local commands can run without a model request.
 
+### Custom OpenAI-compatible endpoint
+
+In **Settings → Agent** or **Configure manually**, enter the server's API base URL and the ID of an installed vision model. For Ollama, use `http://localhost:11434/v1`; for LM Studio, the usual base URL is `http://localhost:1234/v1`. Leave the key empty for a server that does not require one. Choose **Use** to save and select the connection. Choose **Remove** before changing servers or replacing a key.
+
+Cloudglide appends `/chat/completions`. The model must accept inline JPEG images and return JSON decisions. Saving does not contact the server or verify model support. Visual tasks send screenshots and context to the selected server, which may charge for use. Use HTTPS except on `localhost`, `127.0.0.1` or `::1`. Keep secrets out of the URL. The optional key is stored separately in Keychain and the saved connection never reads `OPENAI_API_KEY`. Speech recognition is unchanged.
+
+For the CLI, `--provider custom-openai` uses the saved connection. The separate `--provider local-openai-compatible` uses `CLOUDGLIDE_OPENAI_BASE_URL`, `CLOUDGLIDE_MODEL` (default `llava`) and `OPENAI_API_KEY` if set. Unset that key for a keyless server. With either provider, `--model` overrides the model for that invocation.
+
 Open the composer with `Command + Shift + J`, or right-click the floating island to open **Settings** (`Agent`, `General`, `Permissions`, `Memory`). The island can be dragged freely anywhere on screen and snaps magnetically to center.
 
 <p align="center">
