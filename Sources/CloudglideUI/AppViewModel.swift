@@ -1496,21 +1496,30 @@ public final class CloudglideViewModel: ObservableObject {
             if restoringFocus { try? await Task.sleep(for: .milliseconds(95)) }
             guard token == generation, !Task.isCancelled else { return }
 
-            // Zero-latency native keyboard fast-path (Cmd+F find-in-page & reliable OS shortcuts).
-            // Executes locally with AX verification and zero LLM tokens; falls through seamlessly
-            // to the visual model whenever a shortcut is not applicable or unverifiable.
+            // Only explicitly quoted dictation is unambiguous enough to type locally.
             if permissions.accessibility,
-               let parsedDirect = DesktopRequest.parse(text) {
+               let parsedDirect = DesktopRequest.parse(text, requireQuotedDictation: true) {
                 switch parsedDirect {
-                case .findInPage, .shortcut:
+                case .findInPage, .shortcut, .typeText:
                     localExecutionActive = true
                     state = .acting(label: Self.desktopStatus(parsedDirect))
-                    let directReply: String? = (try? await AccessibleDesktop.performIfRecognized(
-                        text,
-                        input: inputController,
-                        onMove: { _, _ in },
-                        onClick: {}
-                    )) ?? nil
+                    let directReply: String?
+                    do {
+                        directReply = try await AccessibleDesktop.performIfRecognized(
+                            text,
+                            input: inputController,
+                            onMove: { _, _ in },
+                            onClick: {}
+                        )
+                    } catch {
+                        guard token == generation, !Task.isCancelled else { return }
+                        // Once typing may have started, a model retry could duplicate the text.
+                        if case .typeText = parsedDirect {
+                            fail(error.localizedDescription)
+                            return
+                        }
+                        directReply = nil
+                    }
                     localExecutionActive = false
                     guard token == generation, !Task.isCancelled else { return }
                     if let directReply {
