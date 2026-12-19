@@ -115,7 +115,10 @@ struct CloudglideCLI {
     @MainActor
     private static func makeDelegate(args: [String]) -> CloudglideAppDelegate {
         let preferredProvider = nonEmpty(flagValue("--provider", in: args) ?? UserDefaults.standard.string(forKey: "provider"))
-        let preferredModel = nonEmpty(flagValue("--model", in: args) ?? UserDefaults.standard.string(forKey: "model"))
+        // Custom endpoints carry their own model, independent of the last selection in Settings.
+        let savedModel = preferredProvider.map(CustomOpenAIEndpoint.handles) == true
+            ? nil : UserDefaults.standard.string(forKey: "model")
+        let preferredModel = nonEmpty(flagValue("--model", in: args) ?? savedModel)
         let savedCustomACP = UserDefaults.standard.string(forKey: "customACPCommand") ?? ""
         let provider: any ModelProvider
         if let preferredProvider {

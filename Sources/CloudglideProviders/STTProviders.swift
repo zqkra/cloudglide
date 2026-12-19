@@ -327,6 +327,8 @@ public enum ProviderRegistry {
             return ACPProvider.devin(model: resolvedModel ?? "default")
         case OpenCodeGoProvider.id:
             return OpenCodeGoProvider(model: resolvedModel ?? OpenCodeGoProvider.defaultModel)
+        case CustomOpenAIEndpoint.id, CustomOpenAIEndpoint.environmentID:
+            return CustomOpenAIEndpoint.provider(id: id, model: resolvedModel)
         case "openai-api":
             return OpenAICompatibleProvider(
                 providerID: "openai-api",
@@ -364,15 +366,8 @@ public enum ProviderRegistry {
         ]
 
         let env = ProcessInfo.processInfo.environment
-        if let customBase = env["CLOUDGLIDE_OPENAI_BASE_URL"], let url = URL(string: customBase) {
-            list.append(OpenAICompatibleProvider(
-                providerID: "local-openai-compatible",
-                displayName: "Local OpenAI-Compatible",
-                baseURL: url,
-                apiKey: env["OPENAI_API_KEY"],
-                model: env["CLOUDGLIDE_MODEL"] ?? "llava",
-                isLocal: true
-            ))
+        if env["CLOUDGLIDE_OPENAI_BASE_URL"] != nil {
+            list.append(makeProvider(id: CustomOpenAIEndpoint.environmentID))
         } else {
             list.append(OpenAICompatibleProvider(
                 providerID: "openai-api",
@@ -404,7 +399,8 @@ public enum ProviderRegistry {
 
     public static func selectBestProvider(preferredID: String? = nil, preferredModel: String? = nil) async -> (provider: any ModelProvider, healths: [ProviderHealth]) {
         var providers = defaultProviders()
-        if let preferredID, !preferredID.isEmpty, let preferredModel, !preferredModel.isEmpty {
+        if let preferredID, !preferredID.isEmpty,
+           preferredModel?.isEmpty == false || CustomOpenAIEndpoint.handles(preferredID) {
             let custom = makeProvider(id: preferredID, model: preferredModel)
             if let idx = providers.firstIndex(where: { $0.capabilities.providerID == preferredID }) {
                 providers[idx] = custom
@@ -436,7 +432,7 @@ public enum ProviderRegistry {
 
         if let preferredID, !preferredID.isEmpty,
            let idx = providers.firstIndex(where: { $0.capabilities.providerID == preferredID }),
-           healths[idx].available {
+           healths[idx].available || CustomOpenAIEndpoint.handles(preferredID) {
             return (providers[idx], healths)
         }
 
